@@ -1,6 +1,6 @@
 # Monitor Buddy: maintainer handover
 
-The state of the project at v1.0.0. Where this file and the code disagree, the code is right. Setting a Buddy up as a user (browser installer, then `./setup.sh`) is in the README, "Set up"; this file is for whoever maintains the code. "§" points to a section of this file. Commands run in the project folder unless they say otherwise.
+The state of the project at v1.0.1. Where this file and the code disagree, the code is right. Setting a Buddy up as a user (browser installer, then `./setup.sh`) is in the README, "Set up"; this file is for whoever maintains the code. "§" points to a section of this file. Commands run in the project folder unless they say otherwise.
 
 **Contents:** [1 What it is](#1-what-it-is-and-where-everything-lives) · [2 Daily use](#2-daily-use-in-one-screen) · [3 Architecture](#3-architecture) · [4 Build, flash, update](#4-build-flash-and-update) · [5 Tools](#5-every-tool-with-its-command) · [6 Protocols](#6-protocols) · [7 Pages and statuses](#7-pages-and-face-statuses) · [8 Configuration and secrets](#8-configuration-and-secrets) · [9 Security](#9-security-model-and-residual-risks) · [10 Troubleshooting](#10-troubleshooting) · [11 Design decisions](#11-design-decisions) · [12 Limitations and open ideas](#12-known-limitations-and-open-ideas) · [13 Tests](#13-tests)
 
@@ -361,7 +361,7 @@ The Buddy forgets the laptop's STATE 180 s after the last one (`PC_STATE_MAX_AGE
 - Environment `esp32-c6`: platform pioarduino 55.03.312-1 (Arduino core 3.3.12, ESP-IDF 5.5.5), pinned on purpose; board `esp32-c6-devkitc-1`; 8 MB flash in DIO mode; `partitions.csv`; LittleFS.
 - Libraries, at exact versions: GFX Library for Arduino 1.6.9, ArduinoJson 7.4.3, AyresWiFiManager (IdefixRC fork, the commit of tag 2.5.0), U8g2 2.36.18, AnimatedGIF 2.2.3, JPEGDEC 1.8.5.
 - `-I config` lets `src/main.cpp` include `config/config.h`, or `config.h.example` when there is none.
-- `FW_VERSION` is set only by upstream's release workflow, so a local build reports `dev`; the release image reports its version (1.0.0). What tells builds apart is the build id: the first 8 bytes of the ELF's SHA-256 (`app_elf_sha256`, at offset 0xB0 of `firmware.bin`).
+- `FW_VERSION` is set only by upstream's release workflow, so a local build reports `dev`; the release image reports its version (1.0.1). What tells builds apart is the build id: the first 8 bytes of the ELF's SHA-256 (`app_elf_sha256`, at offset 0xB0 of `firmware.bin`).
 
 ```sh
 pio run -e esp32-c6

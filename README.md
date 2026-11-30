@@ -59,7 +59,7 @@ That's it for a Buddy that lives on its own: the face, clock, date, weather, moo
 
 No Wi-Fi at hand? Skip it in the form: the Buddy opens a hotspot called **Monitor-Buddy-Setup**; join it with your phone (the password is on the Buddy's screen) and pick your network there.
 
-**Animations (optional):** unzip `monitor-buddy-v1.0.0-sdcard.zip` from the [latest release](https://github.com/Abdaishere/monitor-buddy/releases/latest) onto a FAT32 microSD card, unplug the Buddy, slide the card in and plug it back in (the card is read at start-up).
+**Animations (optional):** unzip `monitor-buddy-v1.0.1-sdcard.zip` from the [latest release](https://github.com/Abdaishere/monitor-buddy/releases/latest) onto a FAT32 microSD card, unplug the Buddy, slide the card in and plug it back in (the card is read at start-up).
 
 ### Make it yours
 
@@ -97,7 +97,7 @@ With the computer link it also says "OH! HI" when you come back after ten minute
 
 This is what makes the face follow your day: away when the screen locks, ON AIR in a call, your pull requests, meetings, a quiet focus timer. It needs a Linux computer on the same Wi-Fi. (On Windows and macOS the Buddy works as in steps 1 and 2.)
 
-1. Install the app: download **`monitor-buddy_1.0.0_all.deb`** from the [latest release](https://github.com/Abdaishere/monitor-buddy/releases/latest) and double-click it (Ubuntu and Debian; your software centre installs it together with the few system parts it needs; or in a terminal: `sudo apt install ./monitor-buddy_1.0.0_all.deb`). No .deb on your system? Choose **Code → Download ZIP** on the [project page](https://github.com/Abdaishere/monitor-buddy) and unpack it instead.
+1. Install the app: download **`monitor-buddy_1.0.1_all.deb`** from the [latest release](https://github.com/Abdaishere/monitor-buddy/releases/latest) and double-click it (Ubuntu and Debian; your software centre installs it together with the few system parts it needs; or in a terminal: `sudo apt install ./monitor-buddy_1.0.1_all.deb`). No .deb on your system? Choose **Code → Download ZIP** on the [project page](https://github.com/Abdaishere/monitor-buddy) and unpack it instead.
 2. Leave the Buddy plugged into this computer by USB.
 3. Open **Monitor Buddy** from your app menu (or, from the ZIP: right-click **`open-app.sh`** and choose **Run as a Program**). A page opens in your browser.
 4. Tick the optional parts you want and click **Set up**.

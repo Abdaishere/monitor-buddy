@@ -2388,11 +2388,11 @@ static void drawPartyHat(const Eye &right) {
 // The vacation face: a sun turning in the top left corner, and a straw hat over both eyes.
 static void drawSun() {
   const uint16_t yellow = rgb(255, 210, 60);
-  const float turn = millis() / 900.0f;
+  const float turn = (millis() % 5655UL) / 900.0f;   // one turn in 5.655 s, kept small so a float holds it after weeks up
   for (int ray = 0; ray < 8; ray++) {
-    const float angle = turn + ray * 0.785f;
-    const int x0 = 26 + (int)(cosf(angle) * 13), y0 = 20 + (int)(sinf(angle) * 13);
-    const int x1 = 26 + (int)(cosf(angle) * 19), y1 = 20 + (int)(sinf(angle) * 19);
+    const float angle = turn + ray * 0.785f, c = cosf(angle), s = sinf(angle);
+    const int x0 = 26 + (int)(c * 13), y0 = 20 + (int)(s * 13);
+    const int x1 = 26 + (int)(c * 19), y1 = 20 + (int)(s * 19);
     gfx->drawLine(x0, y0, x1, y1, yellow);
     gfx->drawLine(x0 + 1, y0, x1 + 1, y1, yellow);
   }
@@ -2402,7 +2402,7 @@ static void drawSun() {
 static void drawSunHat(const Eye &left, const Eye &right) {
   const uint16_t straw = rgb(230, 190, 110), shade = rgb(175, 135, 70), band = rgb(220, 60, 60);
   const int hx = (int)((left.x + right.x) / 2);
-  const int brim = max(26, (int)min(left.y - left.h / 2, right.y - right.h / 2) - 2);   // on the eyes' tops
+  const int brim = max(30, (int)min(left.y - left.h / 2, right.y - right.h / 2) - 2);   // on the eyes' tops
   gfx->fillEllipse(hx, brim, 108, 9, straw);
   gfx->drawFastHLine(hx - 96, brim + 4, 192, shade);
   gfx->fillRoundRect(hx - 50, brim - 28, 100, 30, 14, straw);   // the crown
@@ -2436,7 +2436,7 @@ static void drawHome() {
 
 // A hand waving at the right edge, for the hello at the end of setup.
 static void drawWave() {
-  const float angle = sinf(millis() / 170.0f) * 0.42f;
+  const float angle = sinf((millis() % 1068UL) / 170.0f) * 0.42f;
   const float px = 286, py = 136;                         // the wrist
   const int cx = (int)(px + sinf(angle) * 46), cy = (int)(py - cosf(angle) * 46);
   for (int i = 0; i <= 6; i++)                              // the arm
@@ -2524,7 +2524,7 @@ void drawEyeShape(Eye &e, bool isLeft) {
   }
 
   if (faceMood == MOOD_DIZZY) {   // a spiral of two and a half turns spins where the pupil was, each eye its own way
-    const float turn = millis() / 130.0f * (isLeft ? 1.0f : -1.0f), reach = min(iw, ih) * 0.40f;
+    const float turn = (millis() % 817UL) / 130.0f * (isLeft ? 1.0f : -1.0f), reach = min(iw, ih) * 0.40f;
     for (int i = 6; i <= 60; i++) {
       const float along = i / 60.0f, angle = along * 15.7f + turn;
       gfx->fillCircle(cx + (int)(cosf(angle) * reach * along), cy + (int)(sinf(angle) * reach * along), 3, BG);
@@ -2822,7 +2822,7 @@ void drawFace(float tx, float ty) {
     gfx->fillCircle(160, 36, 5, rgb(255, 80, 90));
   } else if (faceMood == MOOD_DIZZY) {                  // three stars circle overhead
     for (int star = 0; star < 3; star++) {
-      const float angle = millis() / 260.0f + star * 2.094f;
+      const float angle = (millis() % 1634UL) / 260.0f + star * 2.094f;
       const int sx = SCREEN_W / 2 + (int)(cosf(angle) * 92), sy = 13 + (int)(sinf(angle) * 7);
       gfx->fillRect(sx - 6, sy - 1, 13, 3, rgb(255, 210, 60));
       gfx->fillRect(sx - 1, sy - 6, 3, 13, rgb(255, 210, 60));
@@ -2855,7 +2855,7 @@ void drawFace(float tx, float ty) {
   // Small offline hint on the face page so the user knows setup is available.
   if (!wifiManager.isConnected()) {
     gfx->setTextSize(1);
-    gfx->setTextColor(rgb(150,150,150));
+    gfx->setTextColor(rgb(150,150,150), BG);   // on its own strip, readable over a hat or stars
     const char *msg = wifiConfigured() ? "WIFI OFFLINE" : "HOLD TO SET UP WIFI";
     int w = (int)strlen(msg)*6;
     gfx->setCursor((SCREEN_W-w)/2, 6);
@@ -5765,8 +5765,8 @@ void triggerFaceTap() {
 void readSensors() {
   if (!imuReady) {
     // Animate eyes sinusoidally when IMU is absent
-    filteredAx = sin(millis()*0.0012f)*0.12f;
-    filteredAy = cos(millis()*0.0010f)*0.12f;
+    filteredAx = sin((millis() % 5236UL)*0.0012f)*0.12f;
+    filteredAy = cos((millis() % 6283UL)*0.0010f)*0.12f;
     return;
   }
   if (!knockWatching) imu.update();   // knockTask() keeps them fresh
@@ -6729,8 +6729,8 @@ void loop() {
     tx = clampFloat(-tiltSign*(filteredAy-restAy)*2.2f, -1.0f, 1.0f);
     ty = clampFloat( tiltSign*(filteredAx-restAx)*2.2f, -1.0f, 1.0f);
   } else {
-    tx = sin(millis()*0.0014f)*0.25f;
-    ty = cos(millis()*0.0011f)*0.16f;
+    tx = sin((millis() % 4488UL)*0.0014f)*0.25f;
+    ty = cos((millis() % 5712UL)*0.0011f)*0.16f;
   }
 
   snapshotNetData();

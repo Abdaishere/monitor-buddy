@@ -285,10 +285,10 @@ def statuses(b, mark):
     return [line[len('mood: status '):] for line in b.log_since(mark).split('\n') if line.startswith('mood: status ')]
 
 
-def at_desk(make_buddy, hour=9, minute=0, days=0, off=None, laptop=True):
+def at_desk(make_buddy, hour=9, minute=0, days=0, off=None, laptop=True, **options):
     """A Buddy booted on a weekday morning (Monday 5 January 2026 plus `days`), the laptop there once."""
     from mbsim import MONDAY_8AM
-    b = make_buddy(when=MONDAY_8AM.replace(hour=hour, minute=minute) + timedelta(days=days))
+    b = make_buddy(when=MONDAY_8AM.replace(hour=hour, minute=minute) + timedelta(days=days), **options)
     b.run(12)
     if laptop:
         b.state(**pc_state())
@@ -328,6 +328,55 @@ def test_on_vacation_with_the_day_back(make_buddy, golden):
     b.run(31 * 60)
     assert status(b, mark) == '27 ON VACATION', status(b, mark)
     golden('face_on_vacation', b.shot())
+
+
+def on_vacation(make_buddy, **options):
+    """A Buddy showing ON VACATION: vacation all day, the laptop on the desk and locked."""
+    b = at_desk(make_buddy, hour=10, **options)
+    now = b.true_ms // 1000
+    b.odoo(**odoo_data(b, dev=False, off=[['v', now - 60, now + 8 * 3600]]))
+    b.state(**pc_state(locked=True))
+    b.run(2)
+    return b
+
+
+def straw(pixel):
+    red, green, blue = pixel[:3]
+    return red > 200 and 160 < green < 215 and 85 < blue < 135
+
+
+def test_the_sun_hat_stays_on_the_screen(make_buddy):
+    """Eyes lifted by a lean: the hat's crown still ends below the top edge."""
+    b = on_vacation(make_buddy)
+    for lean in (0.45, -0.45):
+        b.pull(lean, -0.9, 0)
+        for _ in range(20):
+            b.run(0.1)
+            image = b.shot()
+            assert not any(straw(image.getpixel((x, y))) for y in (0, 1) for x in range(image.width)), 'the crown runs off the top'
+
+
+def test_the_offline_hint_reads_over_the_hat(make_buddy):
+    """Wi-Fi gone on vacation: WIFI OFFLINE is printed on a dark strip, not on the straw."""
+    b = on_vacation(make_buddy)
+    b.wifi_down()
+    b.run(20)
+    assert b.status_line()['wifi'] == 'down'
+    image = b.shot()
+    left = (image.width - 12 * 6) // 2
+    box = [image.getpixel((x, y))[:3] for y in range(6, 14) for x in range(left, left + 12 * 6)]
+    assert any(140 <= red <= 160 and red == blue for red, _, blue in box), "the hint is there"
+    assert not any(straw(pixel) for pixel in box)
+
+
+def test_the_sun_turns_smoothly_after_weeks_up(make_buddy):
+    """24 days after a restart the sun still turns a little every frame, as on the first day."""
+    b = on_vacation(make_buddy, uptime_ms=2**31)
+    looks = set()
+    for _ in range(30):
+        b.run(0.033)
+        looks.add(b.shot().crop((0, 0, 40, 28)).tobytes())
+    assert len(looks) >= 15, len(looks)
 
 
 def test_on_leave_while_the_laptop_is_locked(make_buddy, golden):
