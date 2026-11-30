@@ -20,7 +20,6 @@ Monitor Buddy is a free hobby project, so this is a wish list, not a promise. Ev
 
 - Windows and macOS versions of the laptop helper.
 - More languages for the installer page.
+- Other ESP32 boards and screens: the face and the pages laid out for the panel they run on. Today everything is drawn for the 320x172 panel of the Waveshare ESP32-C6-Touch-LCD-1.47.
 
 Want one of these sooner? Open an issue, or better, a pull request.
-
-Other displays: not planned. Monitor Buddy is drawn for the 320x172 panel of the Waveshare ESP32-C6-Touch-LCD-1.47.

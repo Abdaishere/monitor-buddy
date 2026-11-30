@@ -70,6 +70,53 @@ class Fit(unittest.TestCase):
         self.assertIn(len(state['pr_list']), (1, 2, 3))
 
 
+
+class Locked(unittest.TestCase):
+    def test_no_names_while_the_pc_is_locked(self):
+        state = {'at': 'acme-shop', 'sessions': [['acme-shop', 1, 1763600000]],
+                 'pr_list': [{'t': '#23 acme_documents: portal', 's': 2, 'r': 1}]}
+        bl.hide_names(state)
+        self.assertEqual(state, {'at': '', 'sessions': [['Claude', 1, 1763600000]], 'pr_list': [{'t': '#23', 's': 2, 'r': 1}]})
+
+    def test_odoo_tasks_and_meetings_lose_their_names(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        path = os.path.join(folder, 'odoo.json')
+        with open(path, 'w') as file:
+            json.dump({'o': 3, 't': [[41, 'Client task', 'In Progress']], 'y': ['Other task'],
+                       'm': [['Client call', 1763600000, 1763603600, 'https://meet.google.com/abc-defg-hij']]}, file)
+        self.enterContext(mock.patch.object(bl, 'ODOO_FILE', path))
+        self.enterContext(mock.patch.object(bl, 'google_meetings', return_value=[]))
+        line, _, meetings = bl.odoo(hide=True)
+        self.assertEqual(json.loads(line), {'o': 3, 't': [[41, 'Task 41', 'In Progress']], 'y': ['A task'],
+                                            'm': [['Meeting', 1763600000, 1763603600]]})
+        self.assertEqual(meetings[0][3], 'https://meet.google.com/abc-defg-hij')   # the tap still joins
+
+
+class TimeOff(unittest.TestCase):
+    def test_off_reaches_the_odoo_packet_also_with_names_hidden(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        path = os.path.join(folder, 'odoo.json')
+        off = [['v', 1700000000, 1700300000], ['l', 1700400000, 1700430000]]
+        with open(path, 'w') as file:
+            json.dump({'o': 3, 't': [[41, 'Client task', 'In Progress']], 'off': off}, file)
+        self.enterContext(mock.patch.object(bl, 'ODOO_FILE', path))
+        self.enterContext(mock.patch.object(bl, 'google_meetings', return_value=[]))
+        for hide in (False, True):
+            line, _, _ = bl.odoo(hide=hide)
+            self.assertEqual(json.loads(line)['off'], off)
+
+
+class Join(unittest.TestCase):
+    def test_known_video_calls_only(self):
+        for link in ('https://meet.google.com/abc-defg-hij', 'https://odoo.zoom.us/j/123?pwd=x',
+                     'https://teams.microsoft.com/l/meetup-join/19%3a', 'https://www.odoo.com/calendar/join_videocall/Ab12-x'):
+            self.assertTrue(bl.joinable(link), link)
+        for link in ('https://evil.example/meet.google.com/', 'https://meet.google.com.evil.example/x',
+                     'https://meet.google.com@evil.example/', 'http://meet.google.com/abc', 'file:///etc/passwd',
+                     'https://www.odoo.com/web/login', 'https://www.odoo.com/calendar/join_videocall/x/../../web'):
+            self.assertFalse(bl.joinable(link), link)
+
+
 if __name__ == '__main__':
     unittest.main()
 

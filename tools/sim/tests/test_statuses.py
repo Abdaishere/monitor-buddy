@@ -276,3 +276,169 @@ def test_demo_statuses_match_the_guide(at_work, golden):
         b.run(2)
         golden('demo_status_%02d' % number, b.shot())
     b.state(**pc_state(demo=0))
+
+
+# ── Out of office: Odoo time off, and a work day without the laptop ─────────
+
+def statuses(b, mark):
+    """Every status the face changed to since `mark`, as 'N CAPTION'."""
+    return [line[len('mood: status '):] for line in b.log_since(mark).split('\n') if line.startswith('mood: status ')]
+
+
+def at_desk(make_buddy, hour=9, minute=0, days=0, off=None, laptop=True):
+    """A Buddy booted on a weekday morning (Monday 5 January 2026 plus `days`), the laptop there once."""
+    from mbsim import MONDAY_8AM
+    b = make_buddy(when=MONDAY_8AM.replace(hour=hour, minute=minute) + timedelta(days=days))
+    b.run(12)
+    if laptop:
+        b.state(**pc_state())
+    extra = {} if off is None else {'off': off}
+    b.odoo(**odoo_data(b, dev=False, **extra))
+    b.run(40)          # the morning briefing
+    return b
+
+
+def wednesday_evening():
+    from mbsim import DUBAI
+    from datetime import datetime
+    return int(datetime(2026, 1, 7, 18, 0, tzinfo=DUBAI).timestamp())
+
+
+def test_work_from_home_when_the_laptop_stays_away(make_buddy, golden):
+    """A work day, a time-off list but none today, no laptop by 30 minutes after work starts: WORK FROM HOME."""
+    b = at_desk(make_buddy, off=[], laptop=False)
+    mark = b.mark()
+    b.run(28 * 60)
+    assert not any(s.startswith('26') for s in statuses(b, mark))
+    b.run(3 * 60)
+    assert status(b, mark) == '26 WORK FROM HOME', status(b, mark)
+    assert b.page() == 0, 'the status holds the face'
+    golden('face_work_from_home', b.shot())
+    b.state(**pc_state())
+    b.run(2)
+    assert not status(b, mark).startswith('26'), 'the laptop is back'
+
+
+def test_on_vacation_with_the_day_back(make_buddy, golden):
+    """Vacation until Wednesday evening, the laptop gone: ON VACATION, back on Thursday."""
+    b = at_desk(make_buddy, off=None)
+    now = b.true_ms // 1000
+    b.odoo(**odoo_data(b, dev=False, off=[['v', now - 3600, wednesday_evening()]]))
+    mark = b.mark()
+    b.run(31 * 60)
+    assert status(b, mark) == '27 ON VACATION', status(b, mark)
+    golden('face_on_vacation', b.shot())
+
+
+def test_on_leave_while_the_laptop_is_locked(make_buddy, golden):
+    """Other time off with the laptop on the desk, locked: ON LEAVE at once."""
+    b = at_desk(make_buddy, hour=10)
+    now = b.true_ms // 1000
+    b.odoo(**odoo_data(b, dev=False, off=[['l', now - 60, now + 8 * 3600]]))
+    mark = b.mark()
+    b.state(**pc_state(locked=True))
+    b.run(2)
+    assert status(b, mark) == '28 ON LEAVE', status(b, mark)
+    golden('face_on_leave', b.shot())
+
+
+def test_sick_leave_with_the_day_back(make_buddy, golden):
+    """Sick leave with the laptop on the desk, locked: SICK LEAVE, back the next work day."""
+    b = at_desk(make_buddy, hour=10)
+    now = b.true_ms // 1000
+    b.odoo(**odoo_data(b, dev=False, off=[['s', now - 60, now + 8 * 3600]]))
+    mark = b.mark()
+    b.state(**pc_state(locked=True))
+    b.run(2)
+    assert status(b, mark) == '29 SICK LEAVE', status(b, mark)
+    golden('face_sick_leave', b.shot())
+
+
+def test_the_sick_face_shivers(make_buddy):
+    """The pale eyes shake from side to side: their left edge turns back several times a second."""
+    b = at_desk(make_buddy, hour=10)
+    now = b.true_ms // 1000
+    b.odoo(**odoo_data(b, dev=False, off=[['s', now - 60, now + 8 * 3600]]))
+    b.state(**pc_state(locked=True))
+    b.run(2)
+    edges = []
+    for _ in range(36):
+        b.run(0.033)
+        image = b.shot()
+        pale = [x for y in range(70, 110, 4) for x in range(160) if (lambda r, g, bl: g > 200 and r < 220 and bl < 200)(*image.getpixel((x, y)))]
+        if pale:
+            edges.append(min(pale))
+    moves = [after - before for before, after in zip(edges, edges[1:]) if after != before]
+    turns = sum(1 for one, two in zip(moves, moves[1:]) if (one > 0) != (two > 0))
+    assert turns >= 3, edges
+
+
+def test_birthday_leave_is_a_party(make_buddy, golden):
+    """Birthday leave, the laptop locked: the party face."""
+    b = at_desk(make_buddy, hour=10)
+    now = b.true_ms // 1000
+    b.odoo(**odoo_data(b, dev=False, off=[['b', now - 60, now + 8 * 3600]]))
+    mark = b.mark()
+    b.state(**pc_state(locked=True))
+    b.run(2)
+    assert status(b, mark) == '30 BIRTHDAY LEAVE', status(b, mark)
+    golden('face_birthday_leave', b.shot())
+
+
+def test_locked_without_time_off_is_still_away(make_buddy):
+    """A time-off list with nothing today: a locked laptop is AWAY, as before."""
+    b = at_desk(make_buddy, hour=10, off=[])
+    mark = b.mark()
+    b.state(**pc_state(locked=True))
+    b.run(2)
+    assert status(b, mark) == '3 AWAY', status(b, mark)
+
+
+def test_time_off_survives_a_restart_and_an_odoo_packet_without_it(make_buddy):
+    """The list is kept in flash; a packet without `off` leaves it; an empty one clears it."""
+    b = at_desk(make_buddy)
+    now = b.true_ms // 1000
+    off = [['v', now - 3600, wednesday_evening()], ['s', now + 86400, now + 90000], ['b', now + 90000, now + 95000]]
+    b.odoo(**odoo_data(b, dev=False, off=off))
+    b.run(1)
+    assert b.read_json('/off.json') == off
+    b.odoo(**odoo_data(b, dev=False))
+    b.run(1)
+    assert b.read_json('/off.json') == off
+    b.power_cycle()
+    b.run(12)
+    mark = b.mark()
+    b.run(31 * 60)
+    assert status(b, mark) == '27 ON VACATION', status(b, mark)
+    b.odoo(**odoo_data(b, dev=False, off=[]))
+    b.run(2)
+    assert status(b, mark) == '26 WORK FROM HOME', status(b, mark)
+
+
+def test_no_sign_without_a_list(make_buddy):
+    """A Buddy that never got a time-off list (no Chrome extension) keeps its old ways."""
+    b = at_desk(make_buddy, hour=10)
+    mark = b.mark()
+    b.run(31 * 60)
+    assert not any(s.startswith(('26', '27', '28', '29', '30')) for s in statuses(b, mark)), statuses(b, mark)
+
+
+def test_no_sign_after_work_or_on_the_weekend(make_buddy):
+    """WORK FROM HOME ends at the end of the work day, and a Saturday has none."""
+    b = at_desk(make_buddy, hour=16, minute=20, off=[], laptop=False)
+    assert status(b, 0) == '26 WORK FROM HOME', status(b, 0)
+    b.run_until('17:01', step_s=300)
+    b.run(2)
+    assert not status(b, 0).startswith('26'), status(b, 0)
+    b = at_desk(make_buddy, hour=10, days=5, off=[], laptop=False)
+    mark = b.mark()
+    b.run(31 * 60)
+    assert not any(s.startswith('26') for s in statuses(b, mark)), statuses(b, mark)
+
+
+def test_no_work_from_home_on_a_day_the_laptop_came(make_buddy):
+    """The laptop was there this morning, then away two hours (lunch, a meeting, asleep): not a day at home."""
+    b = at_desk(make_buddy, off=[])
+    mark = b.mark()
+    b.run(2 * 3600)
+    assert not any(s.startswith('26') for s in statuses(b, mark)), statuses(b, mark)

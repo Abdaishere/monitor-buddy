@@ -111,6 +111,7 @@ CAFFEINE_SCHEMAS = os.path.expanduser('~/.local/share/gnome-shell/extensions/caf
 CAFFEINE_IDLE_MAX_MS = 30 * 60 * 1000   # an unattended PC gets its screen lock back
 OUT_OF_REACH_S = 60
 CHECKS = {'SUCCESS': 1, 'FAILURE': 2, 'ERROR': 2, 'PENDING': 3, 'EXPECTED': 3}
+ODOO_CALL = re.compile(r'https://www\.odoo\.com/calendar/join_videocall/[\w-]+')
 REVIEWS = {'CHANGES_REQUESTED': 1, 'APPROVED': 2}
 PRS_QUERY = (
     '{viewer{pullRequests(states:OPEN,first:50){nodes{number title updatedAt reviewDecision commits(last:1){nodes{'
@@ -261,10 +262,11 @@ def google_meetings():
     return _calendar['meetings']
 
 
-def odoo():
+def odoo(hide=False):
     """(the summary in ODOO_FILE as one compact line, or None; why there is none;
     the meetings as [name, start, stop, link]). Long lists lose their last
-    entries to fit one packet."""
+    entries to fit one packet. `hide` puts general words in place of the task
+    and meeting names."""
     try:
         if time.time() - os.path.getmtime(ODOO_FILE) > ODOO_MAX_AGE_S:
             return None, 'no news from Chrome for 30 minutes', []
@@ -279,12 +281,28 @@ def odoo():
         meeting = both.setdefault((name, start), [name, start, stop, ''])
         meeting[3] = meeting[3] or (link[0] if link else '')
     meetings = sorted(both.values(), key=lambda meeting: meeting[1])
-    data['m'] = [meeting[:3] for meeting in meetings[:3]]
+    data['m'] = [['Meeting' if hide else meeting[0], *meeting[1:3]] for meeting in meetings[:3]]
+    if hide:
+        data['t'] = [[task[0], f'Task {task[0]}', *task[2:]] for task in data.get('t', [])]
+        data['y'] = ['A task'] * len(data.get('y', []))
     while True:
         line = json.dumps(data, separators=(',', ':'))
         if len(line) <= PACKET_MAX or not (data.get('t') or data.get('y') or data.get('m')):
             return line, None, meetings
         (data.get('t') or data.get('y') or data.get('m')).pop()
+
+
+def hide_names(state):
+    """`state` with numbers in place of the pull request titles and folders."""
+    state['at'] = ''
+    state['sessions'] = [['Claude', *session[1:]] for session in state['sessions']]
+    state['pr_list'] = [{**pr, 't': pr['t'].split(' ', 1)[0]} for pr in state['pr_list']]
+
+
+def joinable(link):
+    """A video call of Odoo, Google Meet, Zoom or Teams: what the Buddy's tap
+    opens. The link is whatever the invitation's sender wrote."""
+    return bool(buddy_calendar.MEETING_URL.fullmatch(link)) or bool(ODOO_CALL.fullmatch(link))
 
 
 def fit(state):
@@ -311,11 +329,11 @@ def act(answer, meetings):
             meeting = meeting_to_join(meetings, time.time())
             if not meeting:
                 print('join: no meeting within 10 minutes', flush=True)
-            elif meeting[3].startswith('https://'):   # whoever sent the invitation wrote the link
+            elif joinable(meeting[3]):
                 subprocess.Popen(['xdg-open', meeting[3]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 print('join:', meeting[0], flush=True)
             else:
-                print('join:', meeting[0], 'has no https link', flush=True)
+                print('join:', meeting[0], 'has no link to a known video call', flush=True)
         if answer[8] & 8 and (session := display_session()):
             run('loginctl', 'lock-session', session)
             print('lock: the BOOT button', flush=True)
@@ -510,6 +528,8 @@ def main():
         state = {'locked': is_locked, 'mic': mic_now and mic_before, 'prs': prs[0], 'prs_failing': prs[1], 'reviews': prs[3],
                  'changes': prs[4], 'prs_merged': prs[5], 'prs_reviewed': prs[6], 'claude': claude_state, 'at': project,
                  'sessions': sessions(), 'pr_list': list(prs[2])}
+        if is_locked:   # the room sees the screen
+            hide_names(state)
         state['in'], state['out'], state['yin'], state['yout'] = day_times(days, datetime.now())
         mic_before = mic_now
         if used := usage():
@@ -557,7 +577,7 @@ def main():
         elif now - heard_at > OUT_OF_REACH_S:
             timer_runs = False
         act(answer, meetings)
-        odoo_line, odoo_trouble, meetings = odoo()
+        odoo_line, odoo_trouble, meetings = odoo(is_locked)
         if odoo_trouble != odoo_said:
             print('odoo:', odoo_trouble or 'data from Chrome', flush=True)
             odoo_said = odoo_trouble

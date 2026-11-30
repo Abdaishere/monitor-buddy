@@ -38,6 +38,19 @@ def test_replayed_packet_is_dropped(buddy):
     assert 'link: old packet dropped' in buddy.log_since(mark)
 
 
+def test_packet_from_before_a_restart_is_dropped(buddy):
+    """A packet caught before a restart cannot be played back after it."""
+    _, packet = buddy.seal(json.dumps({'locked': True}).encode())
+    assert len(buddy.link_raw(packet)) == 1
+    buddy.run(2)   # the simulator starts its clock again on a whole second
+    buddy.mb_restart('REBOOT')
+    buddy.run(8)
+    mark = buddy.mark()
+    assert buddy.link_raw(packet) == []
+    assert 'link: old packet dropped' in buddy.log_since(mark)
+    assert buddy.ping() is not None, 'the link works'
+
+
 def test_packet_from_the_wrong_time_is_dropped(buddy):
     """A stamp more than 60 s off the Buddy's clock is dropped; 30 s off is taken."""
     assert buddy.link(b'P', stamp_ms=buddy.true_ms + 30_000) is not None
@@ -106,6 +119,19 @@ def test_upload_an_animation(buddy):
     assert buddy.health()['gifs'] == 10
     assert buddy.link(b'X' + name) is not None
     assert buddy.health()['gifs'] == 9
+
+
+def test_animation_with_an_empty_canvas_is_skipped(buddy):
+    """A GIF whose header claims 0 x 0 pixels: nothing plays and the Buddy keeps going."""
+    gif = (b'GIF89a' + bytes([0, 0, 0, 0, 0x80, 0, 0]) + bytes(6)
+           + b',' + bytes([0, 0, 0, 0, 1, 0, 1, 0, 0]) + bytes([2, 2, 0x44, 0x01, 0]) + b';')
+    name = b'empty.gif'
+    assert buddy.link(b'F' + len(gif).to_bytes(4, 'big') + name) is not None
+    assert buddy.link(b'D' + bytes(4) + gif, wait_ms=1500) is not None
+    assert buddy.link(json.dumps({'play': 'empty.gif'}).encode()) is not None
+    buddy.run(2)
+    assert not buddy.restarted
+    assert buddy.ping() is not None
 
 
 def test_upload_with_a_bad_name_is_refused(buddy):

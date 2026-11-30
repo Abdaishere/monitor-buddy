@@ -56,6 +56,13 @@ long map(long x, long in_min, long in_max, long out_min, long out_max) {
   return in_max == in_min ? out_min : (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min;
 }
 uint32_t esp_random() { return rngNext(); }
+void esp_fill_random(void *buf, size_t len) {
+  static uint32_t state = 0x2545F491;
+  for (size_t i = 0; i < len; i++) {
+    state ^= state << 13, state ^= state >> 17, state ^= state << 5;
+    ((uint8_t *)buf)[i] = (uint8_t)state;
+  }
+}
 
 // ── Pins ────────────────────────────────────────────────────
 static uint8_t pinLevel[64];

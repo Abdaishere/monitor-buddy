@@ -227,7 +227,7 @@ Every 5 s (`POLL_S`) it:
 10. Until 5 s after the round began, pings the Buddy every 0.5 s (`PING_S`) and acts on the bits of each answer.
 
 What the Buddy asks for, in the status byte of its answer to a `P` or a STATE (`act()`):
-- Bit 2, join: the helper picks, among the meetings of the last Odoo packet with their links (§3.5), the first that starts within 10 minutes (`JOIN_BEFORE_S`) or began under 90 s ago, else one under way; of two with the same start, the one with a link. It runs `xdg-open` on the link when it starts with `https://`, which opens the default browser, and logs `join: NAME`; otherwise `join: NAME has no https link` or `join: no meeting within 10 minutes`.
+- Bit 2, join: the helper picks, among the meetings of the last Odoo packet with their links (§3.5), the first that starts within 10 minutes (`JOIN_BEFORE_S`) or began under 90 s ago, else one under way; of two with the same start, the one with a link. It runs `xdg-open` on the link when it is a video call of Odoo, Google Meet, Zoom or Teams (`joinable()`), which opens the default browser, and logs `join: NAME`; otherwise `join: NAME has no link to a known video call` or `join: no meeting within 10 minutes`.
 - Bit 3, lock: `loginctl lock-session` on the session that `loginctl show-user` names as Display, logged as `lock: the BOOT button`. The helper never unlocks.
 - A failure of either logs `could not do what the Buddy asked: …`.
 
@@ -244,7 +244,7 @@ USB:
 
 ### 3.5 Odoo through Chrome
 
-The extension in `tools/chrome-odoo/` (Manifest V3, "Monitor Buddy", version 1.3 on disk; since 1.3 its toolbar button opens `popup.html`, which sends `{"say": text}` to the native host, and the host shows it with `buddy_say.say()` instead of saving it) is loaded unpacked in Chrome's `Default` profile. The `key` in its `manifest.json` pins its ID to `hpfaofllppcbcopbdbanihdnfnbkcgad`. Permissions: `alarms` and `nativeMessaging`; host permission `https://www.odoo.com/*` only.
+The extension in `tools/chrome-odoo/` (Manifest V3, "Monitor Buddy", version 1.4 on disk; since 1.3 its toolbar button opens `popup.html`, which sends `{"say": text}` to the native host, and the host shows it with `buddy_say.say()` instead of saving it) is loaded unpacked in Chrome's `Default` profile. The `key` in its `manifest.json` pins its ID to `hpfaofllppcbcopbdbanihdnfnbkcgad`. Permissions: `alarms` and `nativeMessaging`; host permission `https://www.odoo.com/*` only.
 
 `worker.js` runs a tick on the alarm `odoo` (every minute; it re-creates the alarm when the period is not one minute), on Chrome start-up, and when the extension is installed or reloaded. A tick posts JSON-RPC requests to www.odoo.com with `credentials: 'include'`, so they use the session Chrome is signed in with; there is no API key. Every request reads:
 
@@ -260,6 +260,7 @@ The extension in `tools/chrome-odoo/` (Manifest V3, "Monitor Buddy", version 1.3
 | `a` | Your `mail.activity` records due today or earlier |
 | `t` | The 6 open tasks changed last, as `[id, name (64 characters), stage (40 characters)]` |
 | `m` | Your `calendar.event` records from now to 24 h ahead, not all-day, not declined, the first 3, as `[name (40 characters), start, stop, link]`, times in UTC seconds, the link being `videocall_location` or `''`. An Odoo whose `calendar.event` has no `videocall_location` fails that read, which then runs again without the field |
+| `off` | Your approved `hr.leave` records (through the `hr.employee` whose `user_id` is you) that end after now and start within 30 days, the first 6, as `[kind, from, to]` in UTC seconds; kind by the type's name: `"s"` with sick, `"b"` with birthday, `"v"` with annual, vacation or holiday, else `"l"`. The type is `work_entry_type_id`, or `holiday_status_id` on an Odoo older than saas~19.3. A failed read leaves the key out |
 
 That is 10 requests per tick, one more when the session lacks `partner_id` and one more when the meeting read is retried. A thrown error becomes `{"error": message}`. The result goes to `chrome.runtime.sendNativeMessage('com.monitor_buddy.odoo', …)`; when the host fails, only a `console.warn` in the worker shows it.
 
@@ -358,7 +359,7 @@ The Buddy forgets the laptop's STATE 180 s after the last one (`PC_STATE_MAX_AGE
 
 - `pio` is PlatformIO, installed as a uv tool (`~/.local/bin/pio`). PlatformIO's own environment, `~/.platformio/penv/`, holds `esptool` (v5.4.0) and `esp_coredump`.
 - Environment `esp32-c6`: platform pioarduino 55.03.312-1 (Arduino core 3.3.12, ESP-IDF 5.5.5), pinned on purpose; board `esp32-c6-devkitc-1`; 8 MB flash in DIO mode; `partitions.csv`; LittleFS.
-- Libraries: GFX Library for Arduino ^1.4.9, ArduinoJson ^7.2.0, AyresWiFiManager (IdefixRC fork, tag 2.5.0), U8g2 ^2.35.30, AnimatedGIF ^2.1.1.
+- Libraries, at exact versions: GFX Library for Arduino 1.6.9, ArduinoJson 7.4.3, AyresWiFiManager (IdefixRC fork, the commit of tag 2.5.0), U8g2 2.36.18, AnimatedGIF 2.2.3, JPEGDEC 1.8.5.
 - `-I config` lets `src/main.cpp` include `config/config.h`, or `config.h.example` when there is none.
 - `FW_VERSION` is set only by upstream's release workflow, so a local build reports `dev`; the release image reports its version (1.0.0). What tells builds apart is the build id: the first 8 bytes of the ELF's SHA-256 (`app_elf_sha256`, at offset 0xB0 of `firmware.bin`).
 
@@ -492,7 +493,7 @@ The Wi-Fi tools need `LINK_KEY` (§8.4), the address file and the Buddy on the l
 
 - UDP to port 4747 at the address in `~/.cache/monitor-buddy/address`. There is no discovery.
 - A request is `nonce (12 bytes) | AES-256-GCM ciphertext | tag (16 bytes)`, keyed with `LINK_KEY`, without additional data, 29 to 1400 bytes long. The nonce is the laptop's clock in milliseconds (8 bytes, big-endian) followed by 4 random bytes.
-- The Buddy takes a packet only when the tag checks out, its millisecond stamp is greater than that of the last packet taken, and the stamp is within 60 s (`LINK_SKEW_S`) of the Buddy's clock. A stale packet logs `link: old packet dropped (is the clock right on both sides?)`; a packet with a bad tag is ignored without a word. The last stamp lives in RAM only, so it starts from 0 after every restart.
+- The Buddy takes a packet only when the tag checks out, its millisecond stamp is greater than that of the last packet taken, and the stamp is within 60 s (`LINK_SKEW_S`) of the Buddy's clock. A stale packet logs `link: old packet dropped (is the clock right on both sides?)`; a packet with a bad tag is ignored without a word. The last stamp lives in RAM only; after a restart it starts at the moment of the restart, once the clock is set, so nothing sent before it is taken.
 - The plaintext of an answer is `ok`, the build id (8 bytes), a status byte (bit 0: the timer runs; bit 1: the animations come from the card; bit 2: join the meeting on the face; bit 3: lock the laptop) and up to 1389 bytes of extra data. Bits 2 and 3 come only in the answer to a `P` or a STATE, each in one answer: a tap or a BOOT press sets them, the next such answer carries and clears them, and one still waiting after 10 s (`LINK_ASK_MS`) is dropped. It is sealed under the request's nonce with bit 7 of the first byte set, and sent as `ciphertext | tag` to the sender's address and port. `send_wifi()` in `buddy_link.py` returns what follows `ok`: bytes 0–7 are the build id, byte 8 the status, the rest the extra data.
 - A hello goes the other way (`linkHello()`): when nothing came from the laptop for 60 s, the Buddy sends `hello ADDRESS EPOCH` to UDP 4747 at the address of the laptop it heard last (kept in LittleFS `/pc-ip`), every 30 s, after 10 min every 5 min. Its nonce is 12 random bytes with the first byte 0x40, sealed with the link key. The helper listens on UDP 4747 and moves to ADDRESS when the hello opens, ADDRESS is the sender's and EPOCH is under 60 s old (`hello_address()`). Through ufw it needs the rule setup offers (`allow_hellos()`).
 - The Buddy listens only while Wi-Fi is connected, the Buddy holds a valid link key (§8.4) and the setup hotspot is closed.
@@ -684,13 +685,15 @@ Claude: the title CLAUDE and the time, then "Laptop out of reach" without a rece
 | 6 | 12 meeting soon | From 5 min before a meeting's start to 1 min after it (`MEETING_WARN_S`) | surprised | MEETING IN n MIN (rounded up), MEETING NOW from 60 s before the start (meeting name); OPENING THE LINK after a tap | yes |
 | 7 | 7 focus | The timer runs | focus | FOCUS m:ss, h:mm:ss from an hour on | yes |
 | 8 | 8 focused | For 15 s after the timer stops (`TIMER_DONE_SHOW_MS`) | excited | FOCUSED m:ss | yes |
-| 9 | 2 lunch | The laptop is locked between 12:00 and 14:00 | lunch | LUNCH BREAK | yes |
-| 10 | 3 away | The laptop is locked at another time | away | AWAY | yes |
-| 11 | 9 Claude needs you | `claude` is 1 | surprised | CLAUDE NEEDS YOU (project) | yes |
-| 12 | 4 log your hours | Monday to Friday, with valid Odoo data and the previous working day under half of `ODOO_DAY_HOURS` | nudge | LOG MONDAY'S HOURS, with that day's name | no |
-| 13 | 5 CI red | `prs_failing` above 0 | CI | CI RED: n | no |
-| 14 | 10 Claude done | `claude` is 2 | happy | CLAUDE DONE (project) | no |
-| 15 | 6 locked in | Valid Odoo data with a task in a development stage | focus | LOCKED IN | no |
+| 9 | 27 vacation, 29 sick, 30 birthday, 28 other leave | A work day (`personaWorkDay()`) between `settings.work.start` and `.end`, the laptop locked or gone for 30 min (`LAPTOP_AWAY_MS`), and time off in `/off.json` covering now (§3.5 `off`): kind `v` gives 27, `s` 29, `b` 30, any other 28 | vacation, sick, party, away | ON VACATION, SICK LEAVE, BIRTHDAY LEAVE or ON LEAVE (BACK MONDAY 7 DEC from `personaBackText()`: the day the time off ends when that is a work day and it ends before the afternoon, two hours after `settings.work.lunch`, else the next work day) | yes |
+| 10 | 26 work from home | The same hours from 30 min after `settings.work.start`, no STATE yet on this local date (`pcSeenDate`), no time off now, and a time-off list received once (`/off.json`) | home | WORK FROM HOME | yes |
+| 11 | 2 lunch | The laptop is locked between 12:00 and 14:00 | lunch | LUNCH BREAK | yes |
+| 12 | 3 away | The laptop is locked at another time | away | AWAY | yes |
+| 13 | 9 Claude needs you | `claude` is 1 | surprised | CLAUDE NEEDS YOU (project) | yes |
+| 14 | 4 log your hours | Monday to Friday, with valid Odoo data and the previous working day under half of `ODOO_DAY_HOURS` | nudge | LOG MONDAY'S HOURS, with that day's name | no |
+| 15 | 5 CI red | `prs_failing` above 0 | CI | CI RED: n | no |
+| 16 | 10 Claude done | `claude` is 2 | happy | CLAUDE DONE (project) | no |
+| 17 | 6 locked in | Valid Odoo data with a task in a development stage | focus | LOCKED IN | no |
 | - | 17–24 | The personal statuses of §7.12 sit at these ranks: welcome back (23) after rank 3; stretch (19) just before focus; lunch time (21), water (20) and the birthday or anniversary burst (17, 18) after Claude needs you; the idle ones (birthday, anniversary, message 24, weekend 22) only when nothing else applies | | | 19 and 23 hold |
 | - | 0 | Nothing applies | normal | - | no |
 
@@ -698,7 +701,7 @@ Claude: the title CLAUDE and the time, then "Laptop out of reach" without a rece
 - The caption and the sub-caption take turns every 2 s at the bottom of the face, the sub-caption in teal and the caption in grey; the sub-caption is folded to ASCII, at most 26 characters.
 - The mood changes only when the status changes, which logs `mood: status N CAPTION`; in between, taps cycle moods 0–8. Statuses 13 and 15 also jump to the face when it is the first page. Other code sets the mood too: STATE `mood`, a spin (surprised), and the night's start and end (§7.10).
 - A tap on the face during status 12 asks the laptop to open the meeting's link instead of changing the mood: it sets the join request of §6.1, logs `tap: join the meeting`, and the caption reads OPENING THE LINK for 4 s (`JOIN_SHOW_MS`). `buddy_link` picks the meeting and opens its link (§3.4). In demo mode and under the privacy lock the tap does not join.
-- `demo` shows sample captions: 12:34 for statuses 7 and 11, 47:10 for status 8, "MEETING IN 4 MIN" with "Weekly sync" for status 12 (demo 16: OPENING THE LINK), and TUESDAY for status 4. Demo mode never holds the face.
+- `demo` shows sample captions: 12:34 for statuses 7 and 11, 47:10 for status 8, "MEETING IN 4 MIN" with "Weekly sync" for status 12 (demo 16: OPENING THE LINK), TUESDAY for status 4, and BACK MONDAY 4 JAN for statuses 27 to 30. Demo mode never holds the face.
 
 ### 7.5 Moods
 
@@ -801,9 +804,10 @@ All decisions and caption texts are in `lib/persona` (pure C++, 21 unit tests); 
 ### 7.13 Face styles, the party face and the wave
 
 - **Styles** (setting `face`). The moods, sizes, springs and lids are the same in every style; a style changes how one eye is drawn (`drawEyeShape()`, `drawPupil()`, `drawGlint()`, `faceScanLines()`) and what is drawn around the eyes (`drawFaceExtras()`): **classic** as before; **cat** oval eyes with upright slit pupils (rounder when big), ears that sway with the gaze but do not blink, a nose and whiskers; **robot** square eyes with scan lines, a frame around each and a bolt at each side, square pupils and glints, no blush; **minimal** slim pills at 55 % width without pupils (hearts, spirals, the sparkle and the tear stay). The lunch face and the ON AIR sign are full-screen pictures and ignore the style.
-- **Party** (mood 17, `MOOD_PARTY`): the happy eyes with confetti falling behind them (above the caption) and a hat on the right eye. The birthday status uses it; taps do not reach it.
+- **Party** (mood 17, `MOOD_PARTY`): the happy eyes with confetti falling behind them (above the caption) and a hat on the right eye. The birthday status and birthday leave use it; taps do not reach it.
+- **Out of office** (status faces only, §7.4 rank 9 and 10): **vacation** (mood 18, `MOOD_VACATION`) the happy eyes and blush under a straw sun hat (`drawSunHat()`), a sun turning in the top left corner (`drawSun()`); **sick** (mood 19, `MOOD_SICK`) pale green eyes, the sad lids lower still, looking down with a shiver, an ice pack and a thermometer that shiver with them (`drawSickProps()`); **home** (mood 20, `MOOD_HOME`) calm eyes glancing up at a little house with a smoking chimney in the top right corner (`drawHome()`).
 - **Wave** (status 25): `@MB STATE {"wave": true}` (the installer sends it on its closing screen, to firmware that has the `face` setting) or `demo` 25. For 8 s the eyes move 24 px left, a hand waves at the right edge (`drawWave()`), and the caption is `I'M NAME!` taking turns with `HI OWNER!` (`personaMeet()`). It ranks above everything and holds the face.
-- **Checked in the simulator** (`tools/sim`, the real firmware on a simulated board): `tests/test_faces.py` draws the 9 moods and 24 status faces in each style and compares them with `golden/face_STYLE_NAME.png` (132 pictures), plus the wave and a refused style. The installer's thumbnails (`web/img/face-*.png`, copied to `tools/app/img/`) are those frames. Also checked on a real panel: all 9 moods and 24 status faces in each of the four styles, screenshotted over USB into `docs/images/board/` (the sheets in `docs/images/faces/` are made from them).
+- **Checked in the simulator** (`tools/sim`, the real firmware on a simulated board): `tests/test_faces.py` draws the 9 moods and 29 status faces in each style and compares them with `golden/face_STYLE_NAME.png` (152 pictures), plus the wave and a refused style. The installer's thumbnails (`web/img/face-*.png`, copied to `tools/app/img/`) are those frames. Also checked on a real panel: all 9 moods and 24 status faces in each of the four styles, screenshotted over USB into `docs/images/board/` (the sheets in `docs/images/faces/` are made from them).
 
 ## 8. Configuration and secrets
 
@@ -866,6 +870,7 @@ LittleFS lives in the `spiffs` partition (§4.2).
 | `/wifi.swap` | A temporary file during a network swap | `chooseSavedWifi()` |
 | `/keys.dat` | The link key and the update public key, as JSON. Its name does not end in `.json` on purpose: the hotspot's "erase" removes `*.json` | `@MB KEYS` (atomic); nothing reads it back out. `DEFAULTS` and `SET` never touch it; a USB install without erase keeps it, a "Fresh install" (erase) removes it |
 | `/day.json` | The day totals (§7.9) | `daySave()`, atomic |
+| `/off.json` | Odoo time off as `[kind, from, to]` (§3.5), read at start-up | `odooFromPc()` when the O packet's `off` changes, atomic |
 | `/gifs/*.gif`, `/gifs/*.gif.part` | Animations when no card is used; a `.part` file while one arrives | Link messages `F` and `X` |
 | `/avatar.bin` | The GitHub page's picture: the user it belongs to (`*` for the app's own) and when it came, then 88x88 RGB565 | `fetchAvatar()` through `/avatar.part`, link message `A` through `/own.part` |
 | `/pc-ip` | The address of the laptop that sent the last packet, where hellos go (§6.1) | `serviceLink()` |
@@ -882,7 +887,7 @@ Names and places only; no value belongs in this file, in a chat, or in a command
 | The update signing key, an unencrypted ECDSA P-256 key in PKCS8 | Firmware updates over Wi-Fi | `~/.config/monitor-buddy/update-key.pem` (mode 600, folder 700); it never leaves the laptop | `buddy_flash.py` |
 | The update key's public half, in PEM | - | `/keys.dat` on the Buddy (or `UPDATE_KEY` in `config.h`, compiled in) | The firmware |
 | Wi-Fi passwords | Your networks | `/wifi.json` and `/wifi2.json` on the Buddy (§8.3); any full flash dump | The firmware |
-| `AP_PASS` | The setup hotspot | Upstream's default in `src/main.cpp` | The firmware |
+| `AP_PASS` | The setup hotspot | A new one at every start, shown on the hotspot screen | The firmware |
 | The Finnhub key | Stock and coin prices | `STOCKKEY` in `config.h` and `stock_key` in `/config.json`, empty by default | The firmware |
 | The www.odoo.com session | The Odoo figures | Chrome's cookies in the `Default` profile | The extension |
 | The GitHub login | The pull-request figures | `gh`'s own store | `gh` |
@@ -941,11 +946,11 @@ A build of your own may still carry the keys (`LINK_KEY`, `UPDATE_KEY` in `confi
 
 - **USB is the master key.** Anyone with a cable can run every `@MB` command (§6.6), `KEYS` included (so pair the Buddy with their own computer), read the whole flash with the link key and the Wi-Fi passwords in it (`@MB` never returns the keys, a flash dump does), and flash any firmware: there is no flash encryption and no secure boot. Keep the Buddy where strangers cannot plug in, and rotate the keys (§8.6) if it was out of sight.
 - **Whoever has `LINK_KEY` on the same network** can fake STATE and Odoo data (and so lift the privacy lock), show notices, fill or empty the animation storage, run the card test, read health, and turn to any page with `G` and copy it with `R`, the locked laptop's Odoo, Today, Yesterday and Claude pages included. Answering the laptop's packets in the Buddy's place, they can make the laptop lock its screen or open the link of a meeting that starts within 10 minutes.
-- **Replays and the clock.** Because the Buddy forgets the last stamp at a restart (§6.1), a packet recorded shortly before a restart can be played once more after it. After a cold power-on the link refuses everything until NTP has set the Buddy's clock.
-- **The privacy lock** starts off after every Buddy restart, until the first STATE arrives; it stays on when the laptop goes silent while locked; and the DAY DONE page (§7.6) shows the day's meetings, hours and counts right after a lock.
+- **The clock.** After a cold power-on the link refuses everything until NTP has set the Buddy's clock.
+- **The privacy lock** starts off after every Buddy restart, until the first STATE arrives; it stays on when the laptop goes silent while locked; and the DAY DONE page (§7.6) shows the day's hours and counts right after a lock. While the laptop is locked `buddy_link` sends no names: pull requests keep their number, tasks read `Task ID`, meetings `Meeting`, Claude sessions `Claude`.
 - **Files at rest.** Anyone who can read your files can sign firmware with the update key; a full flash dump holds the Wi-Fi passwords and keys (§8.4); `~/.cache/monitor-buddy` and its `sessions` folder are mode 775, and the address, Claude and session files 664, so they are world-readable.
-- **Meeting links come from invitations.** Whoever puts a meeting in your Odoo or Google calendar writes its link, and a tap on MEETING IN n MIN opens it in the browser, as a click in the invitation would. `buddy_link` opens only `https://` links.
-- **The hotspot password** is upstream's default, published in section 4.9 of upstream's README.
+- **Meeting links come from invitations.** Whoever puts a meeting in your Odoo or Google calendar writes its link, and a tap on MEETING IN n MIN opens it in the browser, as a click in the invitation would. `buddy_link` opens only video calls of Odoo, Google Meet, Zoom and Teams.
+- **The hotspot password** is new at every start and shown on the hotspot screen: whoever sees the screen can join.
 - **The extension runs with your www.odoo.com session.** It only reads because its code only reads; review every change to `worker.js`.
 
 ## 10. Troubleshooting
@@ -972,7 +977,7 @@ A build of your own may still carry the keys (`LINK_KEY`, `UPDATE_KEY` in `confi
 | UPDATING or RECEIVING stays on the screen | A transfer broke off (§6.2) | Wait 10 s |
 | An upload: "The Buddy refused FILE: its name, or no room left." | The name breaks the rules, or there is no room (§7.7) | Rename it; remove animations; use the card |
 | `gifs_from` says `internal` with a card fitted | The card did not mount at boot | Restart with the card in; `buddy_check.py --card` |
-| A tap on MEETING IN n MIN opens nothing | The journal's `join: …` line says why: no meeting within 10 minutes in the laptop's list, or no `https://` link. Odoo links need extension 1.2 or later. With no `join:` line the request never reached the helper: `buddy-link` was down or the Buddy off Wi-Fi | `journalctl --user -u buddy-link \| grep join:`; `python3 tools/buddy_calendar.py` shows the Google links |
+| A tap on MEETING IN n MIN opens nothing | The journal's `join: …` line says why: no meeting within 10 minutes in the laptop's list, or no link to a known video call. Odoo links need extension 1.2 or later. With no `join:` line the request never reached the helper: `buddy-link` was down or the Buddy off Wi-Fi | `journalctl --user -u buddy-link \| grep join:`; `python3 tools/buddy_calendar.py` shows the Google links |
 | BOOT does not lock the laptop | The request goes only over Wi-Fi and waits 10 s (§6.1); the journal shows `lock: …` or `could not do what the Buddy asked: …` | Check the link with `buddy_check.py`; press again |
 | The Claude page lists a session that ended | Its SessionEnd hook did not run (a crash or a kill); the file stays until it is 3 hours old | Delete the file under `~/.cache/monitor-buddy/sessions/`, or wait |
 | The USB flash cannot open the port | `buddy-link` holds it, the group is missing, or the `ttyACM` number changed | §4.3 as written: stop the service, `sg dialout`, the by-id path |
@@ -1144,7 +1149,7 @@ It builds `test/` with the host compiler against `lib/` (Unity, ArduinoJson 7) a
 
 The automated tests stop at `lib/` and `tools/test_buddy_link.py` (the work-day bookkeeping and the STATE trim of `buddy_link.py`): the firmware in `src/main.cpp`, the rest of `buddy_link.py`, the other `buddy_*` tools, the calendar reader and the extension are checked by hand on the Buddy, with `buddy_check.py`, screenshots and the guide's step files.
 
-`python3 -m unittest discover -s tools` runs 174 tests, all passing: `test_buddy_link.py`, upstream's tests of `mb_serial.py`, `pages_site.py` and `release_image.py`, and `test_buddy_setup.py` (60), which runs in a temporary home folder against a pretend Buddy:
+`python3 -m unittest discover -s tools` runs 178 tests, all passing: `test_buddy_link.py`, upstream's tests of `mb_serial.py`, `pages_site.py` and `release_image.py`, and `test_buddy_setup.py` (60), which runs in a temporary home folder against a pretend Buddy:
 
 - **Keys:** both are made with mode 600 in a folder of mode 700; a second run keeps them byte for byte; `new_key()` refuses to replace one; loose permissions are tightened; a broken key file is not replaced; a `config.h` key is taken over; the Buddy gets only the public half, in one `@MB` line; fingerprints do not contain the key; a rotation can be undone or made final; a signature made with the private key checks out against what the Buddy gets.
 - **Setup and resume:** the first run pairs the Buddy; the second writes nothing, asks nothing and leaves the service running; a run without the Buddy is finished by the next one with the same keys; an old firmware is sent to the installer; a Buddy with other keys is left alone unless confirmed, and always with `--yes`; a dry run writes no file; rotation needs the Buddy, replaces the keys on both sides, and puts the old ones back when the Buddy refuses; missing desktop parts and a missing systemd are notes, not failures; the Claude hooks merge into existing settings once and leave an unreadable file alone; no run prints a key.

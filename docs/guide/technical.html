@@ -124,7 +124,7 @@
   <h3>Security</h3>
   <div class="note">
     <p><b>The port.</b> The Buddy opens port 4747 once it is on Wi-Fi and holds a link key (64 hex digits, given over USB), and ignores it while the setup hotspot is open.</p>
-    <p><b>Replays.</b> The Buddy takes a packet only when its time stamp is later than the last one taken and within 60&nbsp;s of its own clock. A recorded packet can be played back only within a minute of being sent, and only right after the Buddy restarted.</p>
+    <p><b>Replays.</b> The Buddy takes a packet only when its time stamp is later than the last one taken and within 60&nbsp;s of its own clock. After a restart it takes only packets stamped after the restart.</p>
     <p style="margin: 0"><b>What the key allows.</b> Every message in the table: fake states and Odoo data, text, animations, screenshots, the health report, and answers that lock the laptop or open a meeting. Firmware also needs the signing key.</p>
   </div>
 </section>
@@ -163,7 +163,7 @@
     <tr><td>The Wi-Fi link key</td><td>Laptop: <code>~/.config/monitor-buddy/link-key</code>, mode 600 in a 700 folder. Buddy: <code>/keys.dat</code>, written by <code>@MB KEYS</code> over USB only and never sent back. Not in any firmware image.</td><td>With the Buddy on USB: <code>./setup.sh --rotate-keys</code>. It replaces both keys on both sides, and puts the old ones back if the Buddy does not take the new ones.</td></tr>
     <tr><td>Update signing key, ECDSA P-256</td><td>Private half: <code>~/.config/monitor-buddy/update-key.pem</code>, mode 600 in a 700 folder. Public half: on the Buddy, in <code>/keys.dat</code>.</td><td>The same command: <code>./setup.sh --rotate-keys</code>. A plain <code>./setup.sh</code> never replaces a key.</td></tr>
     <tr><td>Wi-Fi passwords</td><td>On the Buddy, <code>/wifi.json</code> and <code>/wifi2.json</code></td><td>The setup hotspot for the first network, or <code>mb_serial.py</code> over USB (see Commands)</td></tr>
-    <tr><td>Setup hotspot password, <code>AP_PASS</code></td><td>Default in <code>src/main.cpp</code>, as published in upstream's README; the hotspot screen shows it</td><td>Define <code>AP_PASS</code> in <code>config.h</code> (empty, or 8 to 26 characters), build, flash</td></tr>
+    <tr><td>Setup hotspot password, <code>AP_PASS</code></td><td>A new one at every start; the hotspot screen shows it</td><td>Define <code>AP_PASS</code> in <code>config.h</code> (empty, or 8 to 26 characters), build, flash</td></tr>
     <tr><td>odoo.com</td><td>Chrome's signed-in session, profile Default</td><td>Sign in to www.odoo.com in Chrome</td></tr>
     <tr><td>GitHub</td><td><code>gh</code>'s own login, for the pull requests. The Buddy's GitHub page uses the public API without a login, which allows 60 requests an hour per address.</td><td><code>gh auth status</code>, <code>gh auth login</code></td></tr>
     <tr><td>Google Calendar</td><td>GNOME Online Accounts; <code>buddy_calendar.py</code> reads only the local cache</td><td>GNOME Settings, Online Accounts</td></tr>

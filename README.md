@@ -57,7 +57,7 @@ The page shows each stage (downloading, checking, writing, restarting). If somet
 
 That's it for a Buddy that lives on its own: the face, clock, date, weather, moon, GitHub page, the gestures (knock twice, shake, lay it flat for a focus timer) and the game all work. Unplug it and give it any USB power. To change something later, open the installer again and choose **Change settings**.
 
-No Wi-Fi at hand? Skip it in the form: the Buddy opens a hotspot called **Monitor-Buddy-Setup**; join it with your phone (the password, `buddy1234`, is on the Buddy's screen) and pick your network there.
+No Wi-Fi at hand? Skip it in the form: the Buddy opens a hotspot called **Monitor-Buddy-Setup**; join it with your phone (the password is on the Buddy's screen) and pick your network there.
 
 **Animations (optional):** unzip `monitor-buddy-v1.0.0-sdcard.zip` from the [latest release](https://github.com/Abdaishere/monitor-buddy/releases/latest) onto a FAT32 microSD card, unplug the Buddy, slide the card in and plug it back in (the card is read at start-up).
 
@@ -130,7 +130,7 @@ What the preview cannot know: prices, weather and the work pages (work hours, pu
 
 **Pictures.** The fourth tab puts your own picture on the GitHub page instead of your GitHub one (and back), and adds or removes the animations of the GIF page. Any GIF will do: it is made to fit the screen first. Both go over Wi-Fi, so the cable can stay out.
 
-**From Chrome.** With the "Chrome extension" box ticked, setup tells you how to add the extension; its toolbar button opens a small box that shows a line on the Buddy, with the same quick buttons.
+**From Chrome.** With the "Chrome extension" box ticked, setup tells you how to add the extension; its toolbar button opens a small box that shows a line on the Buddy, with the same quick buttons. Signed in to www.odoo.com, it also brings your hours, tasks, meetings and approved time off: on a work day with the laptop locked or away, the face says ON VACATION, SICK LEAVE, BIRTHDAY LEAVE or ON LEAVE with the day you are back, and WORK FROM HOME when the laptop did not come in.
 
 **Removing it.** Uninstall "monitor-buddy" in your software centre. To also take the background helper and the hooks out of your account, run `monitor-buddy-setup --undo` first (from the ZIP: `./setup.sh --undo`). Your keys stay unless you add `--forget-keys`.
 

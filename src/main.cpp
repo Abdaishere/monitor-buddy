@@ -52,7 +52,7 @@
 //  ~2.5 s. Works from any page, at any time.
 //
 //  Then: join the Wi-Fi network  "Monitor-Buddy-Setup"
-//        password                "buddy1234"
+//        password                the one on the screen
 //        browse to               http://192.168.4.1
 //        (most phones pop the portal open automatically)
 //  Pick your network, enter the password, save. The board stores
@@ -93,6 +93,8 @@
 #include <esp_app_desc.h>
 #include <esp_ota_ops.h>
 #include <esp_core_dump.h>
+#include <bootloader_random.h>
+#include <esp_random.h>
 #include <math.h>
 #include <string.h>
 
@@ -208,15 +210,20 @@
 
 // Access-point shown when the portal is open. Both can be set in config.h.
 // AP_PASS: 8-26 characters (WPA2 needs at least 8, and the setup screen shows
-// up to 26), or "" only if you want an open AP. AP_SSID: 1-26 characters.
+// up to 26), or "" only if you want an open AP. Without it, every start makes
+// a new password (apPassMake()). AP_SSID: 1-26 characters.
 #ifndef AP_SSID
   #define AP_SSID   "Monitor-Buddy-Setup"
 #endif
-#ifndef AP_PASS
-  #define AP_PASS   "buddy1234"
-#endif
+#ifdef AP_PASS
 static_assert(sizeof(AP_PASS) == 1 || (sizeof(AP_PASS) >= 9 && sizeof(AP_PASS) <= 27),
               "AP_PASS must be empty or 8-26 characters");
+static char apPass[] = AP_PASS;
+static constexpr bool AP_PASS_MADE = false;
+#else
+static char apPass[11] = "";
+static constexpr bool AP_PASS_MADE = true;
+#endif
 static_assert(sizeof(AP_SSID) >= 2 && sizeof(AP_SSID) <= 27, "AP_SSID must be 1-26 characters");
 #define AWM_HOSTNAME "Monitor-Buddy"
 
@@ -784,6 +791,9 @@ static const uint8_t FACE_MOOD_COUNT = 9;
 #define MOOD_DIZZY       15   // spirals for pupils, the head sways, stars circle overhead
 #define MOOD_UNIMPRESSED 16   // half-shut flat lids and a stare straight ahead
 #define MOOD_PARTY       17   // happy eyes under a party hat, confetti falling
+#define MOOD_VACATION    18   // happy eyes under a straw sun hat, a sun turning in the corner
+#define MOOD_SICK        19   // pale drooping eyes, a shiver, an ice pack and a thermometer
+#define MOOD_HOME        20   // calm eyes glancing at a little house, smoke rising from its chimney
 static const uint8_t MOOD_TOTAL = 17;
 static const uint32_t PAGE_AUTO_INTERVAL_MS = 8000;
 static const uint32_t FRAME_MS = 33;   // 30 frames a second at most
@@ -937,6 +947,8 @@ uint16_t gifCount     = 0;       // animations found in /gifs
 uint16_t gifIndex     = 0;       // the one the GIF page plays; a visit or a tap steps it
 void gifStop();
 static constexpr uint32_t PC_STATE_MAX_AGE_MS = 180000UL;   // the link sends every 60 s
+static constexpr uint32_t LAPTOP_AWAY_MS = 30UL * 60UL * 1000UL;   // gone this long in work hours: out of office
+static int32_t pcSeenDate = 0;   // the local date (YYYYMMDD) of the laptop's last STATE
 uint16_t touchStartX     = 0;
 uint16_t touchStartY     = 0;
 uint16_t touchLastX      = 0;
@@ -1906,7 +1918,7 @@ static bool avatarPng(uint8_t *&data, int len) {
   }
   static const uint8_t CHANNELS[7] = {1, 0, 3, 1, 2, 0, 4};
   const int ch = type < 7 ? CHANNELS[type] : 0;
-  if (!w || !h || w > 2048 || h > 2048 || depth != 8 || interlace || !ch || !packed) {
+  if (!w || !h || w > 512 || h > 512 || depth != 8 || interlace || !ch || !packed) {
     snprintf(avatarWhy, sizeof(avatarWhy), "png %ux%u depth %u type %u", (unsigned)w, (unsigned)h, depth, type);
     return false;
   }
@@ -1957,9 +1969,10 @@ static bool avatarPng(uint8_t *&data, int len) {
       y++;
     }
     dictAt = (dictAt + outLen) & (TINFL_LZ_DICT_SIZE - 1);
+    if (y == h) break;   // every row is in: the rest of the stream is not inflated
     if (status != TINFL_STATUS_HAS_MORE_OUTPUT) {
-      if (ok && (status != TINFL_STATUS_DONE || y != h)) snprintf(avatarWhy, sizeof(avatarWhy), "inflate %d at row %u", (int)status, (unsigned)y);
-      ok = ok && status == TINFL_STATUS_DONE && y == h;
+      if (ok) snprintf(avatarWhy, sizeof(avatarWhy), "inflate %d at row %u", (int)status, (unsigned)y);
+      ok = false;
       break;
     }
   }
@@ -2127,7 +2140,62 @@ bool fetchGithub() {
 //    "o": open tasks, "r": in code review, "d": in development, "a": activities due,
 //    "t": [[id, name, stage], ...] changed last first,
 //    "m": [[name, start, stop], ...] my meetings of the next 24 h, UTC seconds}
+// Odoo time off, the O packet's "off" as [kind, from, to], kept in flash.
+struct OffEntry { char kind; int64_t from, to; };   // kind 'v' vacation, 's' sick, 'b' birthday, 'l' any other leave
+static constexpr uint8_t OFF_MAX = 6;
+static const char *const OFF_PATH = "/off.json";
+static OffEntry offList[OFF_MAX];
+static uint8_t  offCount = 0;
+static bool     offKnown = false;   // a list came once: the out-of-office statuses are on
+
+// Takes a list as the O packet and OFF_PATH hold it; true when it differs from the one before.
+static bool offRead(JsonArrayConst list) {
+  OffEntry read[OFF_MAX] = {};
+  uint8_t count = 0;
+  for (JsonVariantConst entry : list) {
+    if (count >= OFF_MAX) break;
+    const int64_t from = entry[1] | 0LL, to = entry[2] | 0LL;
+    const char *kind = entry[0] | "";
+    if (to > from) read[count++] = {kind[0] && !kind[1] && strchr("vsb", kind[0]) ? kind[0] : 'l', from, to};
+  }
+  bool same = offKnown && count == offCount;
+  for (uint8_t i = 0; same && i < count; i++)
+    same = read[i].kind == offList[i].kind && read[i].from == offList[i].from && read[i].to == offList[i].to;
+  memcpy(offList, read, sizeof(read));
+  offCount = count;
+  offKnown = true;
+  return !same;
+}
+
+static void offSave() {
+  JsonDocument doc;
+  JsonArray list = doc.to<JsonArray>();
+  for (uint8_t i = 0; i < offCount; i++) {
+    JsonArray entry = list.add<JsonArray>();
+    const char kind = offList[i].kind;
+    entry.add(kind == 'v' ? "v" : kind == 's' ? "s" : kind == 'b' ? "b" : "l");
+    entry.add(offList[i].from);
+    entry.add(offList[i].to);
+  }
+  writeJsonAtomic(OFF_PATH, doc);
+}
+
+static void offLoad() {
+  if (!LittleFS.exists(OFF_PATH)) return;
+  File file = LittleFS.open(OFF_PATH);
+  JsonDocument doc;
+  if (file && !deserializeJson(doc, file)) offRead(doc.as<JsonArrayConst>());
+}
+
+// The time off that covers `utc`, or nullptr.
+static const OffEntry *offAt(int64_t utc) {
+  for (uint8_t i = 0; i < offCount; i++)
+    if (offList[i].from <= utc && utc < offList[i].to) return &offList[i];
+  return nullptr;
+}
+
 void odooFromPc(JsonDocument &body) {
+  if (body["off"].is<JsonArrayConst>() && offRead(body["off"].as<JsonArrayConst>())) offSave();
   OdooData d = {};
   d.hours       = body["h"] | 0.0f;
   d.hoursBefore = body["hb"] | 0.0f;
@@ -2247,7 +2315,8 @@ void drawEyelidMask(int ix, int iy, int iw, int ih, uint8_t mood, bool isLeft) {
     for (int i = 0; i < band; i++)
       if (isLeft) gfx->drawLine(ix, iy - slant + i, ix + iw, iy + i,         BG);
       else        gfx->drawLine(ix, iy + i,         ix + iw, iy - slant + i, BG);
-  } else if (mood == MOOD_SAD || mood == MOOD_NUDGE) { // sad: lids lowered at the outer corners (a droop)
+  } else if (mood == MOOD_SAD || mood == MOOD_NUDGE || mood == MOOD_SICK) { // sad: lids lowered at the outer corners (a droop); sick: lower still
+    if (mood == MOOD_SICK) band = (int)(ih * 0.56f);
     for (int i = 0; i < band; i++)
       if (isLeft) gfx->drawLine(ix, iy + i,         ix + iw, iy - slant + i, BG);
       else        gfx->drawLine(ix, iy - slant + i, ix + iw, iy + i,         BG);
@@ -2316,6 +2385,55 @@ static void drawPartyHat(const Eye &right) {
   gfx->fillCircle(hx + 16, base - 40, 6, rgb(255, 99, 71));                                            // the pompom
 }
 
+// The vacation face: a sun turning in the top left corner, and a straw hat over both eyes.
+static void drawSun() {
+  const uint16_t yellow = rgb(255, 210, 60);
+  const float turn = millis() / 900.0f;
+  for (int ray = 0; ray < 8; ray++) {
+    const float angle = turn + ray * 0.785f;
+    const int x0 = 26 + (int)(cosf(angle) * 13), y0 = 20 + (int)(sinf(angle) * 13);
+    const int x1 = 26 + (int)(cosf(angle) * 19), y1 = 20 + (int)(sinf(angle) * 19);
+    gfx->drawLine(x0, y0, x1, y1, yellow);
+    gfx->drawLine(x0 + 1, y0, x1 + 1, y1, yellow);
+  }
+  gfx->fillCircle(26, 20, 9, yellow);
+}
+
+static void drawSunHat(const Eye &left, const Eye &right) {
+  const uint16_t straw = rgb(230, 190, 110), shade = rgb(175, 135, 70), band = rgb(220, 60, 60);
+  const int hx = (int)((left.x + right.x) / 2);
+  const int brim = max(26, (int)min(left.y - left.h / 2, right.y - right.h / 2) - 2);   // on the eyes' tops
+  gfx->fillEllipse(hx, brim, 108, 9, straw);
+  gfx->drawFastHLine(hx - 96, brim + 4, 192, shade);
+  gfx->fillRoundRect(hx - 50, brim - 28, 100, 30, 14, straw);   // the crown
+  gfx->fillRect(hx - 50, brim - 11, 100, 7, band);
+}
+
+// The sick face: an ice pack on the head and a thermometer in the mouth, shivering with the eyes.
+static void drawSickProps(const Eye &left, const Eye &right) {
+  const int hx = (int)((left.x + right.x) / 2);
+  for (int i = 0; i <= 16; i++) gfx->fillCircle(hx - 34 + i * 4, 34 - i / 2, 10, rgb(150, 205, 255));   // tilted on the head
+  gfx->fillRoundRect(hx + 34, 19, 11, 13, 3, rgb(150, 160, 175));   // its cap
+  gfx->drawLine(hx - 30, 28, hx + 10, 23, FG);                     // a shine
+  gfx->fillEllipse(hx - 8, 132, 8, 5, rgb(200, 90, 110));          // the mouth
+  for (int i = 0; i <= 10; i++) gfx->fillCircle(hx - 4 + i * 4, 131 - i, 4, FG);
+  for (int i = 0; i <= 6; i++) gfx->fillCircle(hx - 4 + i * 4, 131 - i, 2, rgb(235, 40, 52));
+}
+
+// The work-from-home face: a little house in the top right corner, smoke rising from its chimney.
+static void drawHome() {
+  const uint16_t wall = rgb(150, 160, 175), grey = rgb(110, 115, 125);
+  for (int puff = 0; puff < 3; puff++) {                 // a puff every 0.8 s
+    const int rise = (int)((millis() + puff * 800) % 2400 / 100);
+    gfx->fillCircle(306 + rise / 3, 16 - rise * 2 / 3, 3 + rise / 8, grey);
+  }
+  gfx->fillRect(302, 20, 7, 14, wall);                   // the chimney
+  gfx->fillTriangle(270, 38, 318, 38, 294, 18, rgb(220, 90, 70));
+  gfx->fillRect(276, 38, 36, 24, wall);
+  gfx->fillRect(282, 43, 9, 8, rgb(255, 210, 60));       // a lit window
+  gfx->fillRect(298, 46, 8, 16, BG);                     // the door
+}
+
 // A hand waving at the right edge, for the hello at the end of setup.
 static void drawWave() {
   const float angle = sinf(millis() / 170.0f) * 0.42f;
@@ -2376,7 +2494,7 @@ void drawEyeShape(Eye &e, bool isLeft) {
   else if (style == FACE_CAT) r = min(iw, ih) * 9 / 20;
   else if (style == FACE_MINIMAL) r = min(iw, ih) / 2;
   // Angry = red eyes (hard-coded face colour, not affected by the theme).
-  uint16_t sclera = (faceMood == MOOD_ANGRY || faceMood == MOOD_CI) ? rgb(255, 80, 90) : FG;
+  uint16_t sclera = (faceMood == MOOD_ANGRY || faceMood == MOOD_CI) ? rgb(255, 80, 90) : faceMood == MOOD_SICK ? rgb(196, 230, 180) : FG;
   gfx->fillRoundRect(ix, iy, iw, ih, r, sclera);
 
   int cx = ix + iw / 2, cy = iy + ih / 2;
@@ -2414,7 +2532,7 @@ void drawEyeShape(Eye &e, bool isLeft) {
     return;
   }
 
-  if (faceMood == MOOD_HAPPY || faceMood == MOOD_PARTY) {
+  if (faceMood == MOOD_HAPPY || faceMood == MOOD_PARTY || faceMood == MOOD_VACATION) {
     // Bright, cheerful open eyes: normal pupil, twin glints, no eyelid mask.
     // Rosy blush cheeks are added in drawFace().
     int px = cx + (int)e.pupilX - pw / 2;
@@ -2532,6 +2650,7 @@ static void faceStep(float tiltX, float tiltY) {
     switch (faceMood) {
       case MOOD_HAPPY:
       case MOOD_PARTY:
+      case MOOD_VACATION:
         // Big open eyes + blush cheeks (drawn in drawEyeShape / drawFace).
         leftEye.targetW = rightEye.targetW = 92;
         leftEye.targetH = rightEye.targetH = 92;
@@ -2595,6 +2714,18 @@ static void faceStep(float tiltX, float tiltY) {
         leftEye.targetX  = FACE_LEFT_CX + sinf(now / 300.0f) * 6;
         rightEye.targetX = FACE_RIGHT_CX + sinf(now / 300.0f) * 6;
         leftEye.targetY = rightEye.targetY = FACE_EYES_CY; break;
+      case MOOD_SICK:
+        leftEye.targetW = rightEye.targetW = 88;
+        leftEye.targetH = rightEye.targetH = 72;
+        leftEye.targetPupilY  += 8;                         // looking down
+        rightEye.targetPupilY += 8; break;
+      case MOOD_HOME:
+        leftEye.targetW = rightEye.targetW = 90;
+        leftEye.targetH = rightEye.targetH = 86 + breathVal;
+        leftEye.targetPupilX  += 10;                        // a glance up at the house
+        rightEye.targetPupilX += 10;
+        leftEye.targetPupilY  -= 8;
+        rightEye.targetPupilY -= 8; break;
       case MOOD_SUSPICIOUS:
         leftEye.targetW  = 90;  leftEye.targetH  = 50;      // squint
         rightEye.targetW = 90;  rightEye.targetH = 105;     // wide
@@ -2668,6 +2799,11 @@ void drawFace(float tx, float ty) {
   }
   gfx->fillScreen(BG);
   updateFacePhysics(tx, ty);
+  if (faceMood == MOOD_SICK) {   // a shiver, 2.5 times a second, after the springs that would smooth it away
+    const float shake = sinf((millis() % 400UL) * 0.0157f) * 3;
+    leftShown.x += shake;
+    rightShown.x += shake;
+  }
 
   // Floating emotion particles (scaled 2x from DESKBUDDY's 16x16 icons).
   if (faceMood == MOOD_LOVE) {
@@ -2693,6 +2829,10 @@ void drawFace(float tx, float ty) {
     }
   } else if (faceMood == MOOD_UNIMPRESSED) {            // "...", a dot more every half second
     for (int dot = 0; dot < (int)((millis() / 500) % 4); dot++) gfx->fillCircle(262 + dot * 13, 18, 4, rgb(150, 160, 175));
+  } else if (faceMood == MOOD_VACATION) {
+    drawSun();
+  } else if (faceMood == MOOD_HOME) {
+    drawHome();
   }
 
   if (faceMood == MOOD_PARTY) drawConfetti();
@@ -2700,9 +2840,11 @@ void drawFace(float tx, float ty) {
   drawEyeShape(leftShown, true);
   drawEyeShape(rightShown, false);
   if (faceMood == MOOD_PARTY) drawPartyHat(rightShown);
+  if (faceMood == MOOD_VACATION) drawSunHat(leftShown, rightShown);
+  if (faceMood == MOOD_SICK) drawSickProps(leftShown, rightShown);
 
   // HAPPY: soft rosy blush cheeks at the lower-outer corners of the eyes.
-  if ((faceMood == MOOD_HAPPY || faceMood == MOOD_PARTY) && settings.face != FACE_ROBOT) {   // a robot does not blush
+  if ((faceMood == MOOD_HAPPY || faceMood == MOOD_PARTY || faceMood == MOOD_VACATION) && settings.face != FACE_ROBOT) {   // a robot does not blush
     uint16_t blush = rgb(255, 120, 150);
     const int aside = faceWave ? -24 : 0;   // with the eyes, when they make room for the hand
     gfx->fillCircle(70 + aside,  126, 13, blush);
@@ -4209,6 +4351,18 @@ void flushChanged() {
 }
 
 // ── Captive-portal screen ─────────────────────────────────
+// 10 of 31 letters and digits that cannot be misread on the screen, about 50
+// bits. The radio is still off: without the ADC's noise the generator is only
+// pseudo-random.
+static void apPassMake() {
+  static const char LETTERS[] = "abcdefghjkmnpqrstuvwxyz23456789";
+  uint32_t noise[sizeof(apPass) - 1];
+  bootloader_random_enable();
+  esp_fill_random(noise, sizeof(noise));
+  bootloader_random_disable();
+  for (size_t i = 0; i < sizeof(noise) / sizeof(noise[0]); i++) apPass[i] = LETTERS[noise[i] % (sizeof(LETTERS) - 1)];
+}
+
 // Shown full-screen while AWM's portal is running, so the user can read
 // the AP name/password off the device itself.
 
@@ -4226,7 +4380,7 @@ void drawPortalScreen() {
 
   // 2) password (large)
   centeredTextColor("PASSWORD", 68, 1, rgb(150,160,175));
-  centeredTextColor(AP_PASS, 80, 2, FG);
+  centeredTextColor(apPass, 80, 2, FG);
 
   // 3) address to open (large)
   centeredTextColor("2  OPEN IN BROWSER", 104, 1, rgb(150,160,175));
@@ -4802,7 +4956,9 @@ static void gifStart() {
   }
   gfx->fillScreen(0x0000);
   gif.begin(GIF_PALETTE_RGB565_LE);
-  if (!path[0] || !gif.open(path, gifOpenFile, gifCloseFile, gifReadFile, gifSeekFile, gifDrawLine)) {
+  const bool opened = path[0] && gif.open(path, gifOpenFile, gifCloseFile, gifReadFile, gifSeekFile, gifDrawLine);
+  if (!opened || !gif.getCanvasWidth() || !gif.getCanvasHeight()) {   // a side of 0 would divide by zero below
+    if (opened) gif.close();
     gifPlayUntil = 0;   // not there: nothing to play over the page
     return;
   }
@@ -4841,6 +4997,7 @@ void showPage(int page) {
 // The PC's STATE message, from USB or the Wi-Fi link.
 void mbState(JsonDocument &body) {
   const bool wasUnlocked = pc.known && !pc.locked;
+  if (clockTrusted) { const LocalNow t = localNow(); pcSeenDate = t.year * 10000 + t.month * 100 + t.mday; }
   pc.known      = true;
   pc.locked     = body["locked"] | false;
   privacyLock   = pc.locked;
@@ -4979,7 +5136,12 @@ static int linkRead() {
                                linkPacket + 12, linkText) != 0) return -1;
   uint64_t ms = 0;
   for (int i = 0; i < 8; i++) ms = ms << 8 | linkPacket[i];
-  if (ms <= lastMs || llabs((long long)(ms / 1000) - (long long)time(nullptr)) > LINK_SKEW_S) {
+  struct timeval tv;
+  gettimeofday(&tv, nullptr);
+  const time_t now = tv.tv_sec;
+  if (!lastMs && now >= 1700000000)   // one sent before this start is a replay
+    lastMs = (uint64_t)now * 1000 + tv.tv_usec / 1000 - millis();
+  if (ms <= lastMs || llabs((long long)(ms / 1000) - (long long)now) > LINK_SKEW_S) {
     Serial.println("link: old packet dropped (is the clock right on both sides?)");
     return -1;
   }
@@ -5127,7 +5289,7 @@ static void linkGif(uint32_t size, const uint8_t *name, int len) {
   char path[64], part[70];
   const bool card = gifFs != &LittleFS;
   if (!linkGifPath(name, len, path, sizeof(path)) || size == 0
-      || (!card && size + 16384 > LittleFS.totalBytes() - LittleFS.usedBytes())) {
+      || (!card && (uint64_t)size + 16384 > LittleFS.totalBytes() - LittleFS.usedBytes())) {
     Serial.println("link: animation refused (name or room)");
     return;
   }
@@ -5960,6 +6122,8 @@ static void timerText(const char *word, uint32_t seconds, char *out, size_t len)
 //   microphone on    the ON AIR sign and how long it has been on
 //   a meeting soon   MEETING IN n MIN from 5 minutes before, with its name
 //   the timer        FOCUS mm:ss counting up, then FOCUSED mm:ss for a moment
+//   time off         ON VACATION, SICK LEAVE, BIRTHDAY LEAVE or ON LEAVE with the day back, in work hours with the PC locked or gone
+//   no PC today      WORK FROM HOME from 30 minutes after work starts, once Odoo sent a time-off list
 //   PC locked        LUNCH BREAK from 12 to 14, else AWAY
 //   Claude Code      CLAUDE NEEDS YOU, with the project
 //   a weekday        LOG TUESDAY'S HOURS while under half of the working day before is logged
@@ -6000,6 +6164,13 @@ void updateBuddyMood() {
     const int64_t ahead = odoo.meetings[i].start - utc;
     if (ahead <= MEETING_WARN_S && ahead > -60) soon = &odoo.meetings[i];
   }
+  const bool workHours = clockTrusted && personaWorkDay(settings.weekend, now.wday)
+                         && now.hour >= settings.work.start && now.hour < settings.work.end;
+  const bool laptopGone = !pc.known && millis() - pc.at >= LAPTOP_AWAY_MS;
+  const OffEntry *off = offKnown && workHours && (laptopGone || (pc.known && pc.locked)) ? offAt(utc) : nullptr;
+  const bool homeDay = !pc.known && pcSeenDate != now.year * 10000 + now.month * 100 + now.mday
+                       && now.hour * 60 + now.min >= settings.work.start * 60 + (int)(LAPTOP_AWAY_MS / 60000);
+  static char back[PERSONA_CAPTION];
   uint8_t status = 0, mood = MOOD_NORMAL;
   const char *caption = nullptr, *small = nullptr;
   const uint8_t demo = pc.known ? pc.demo : 0;
@@ -6070,6 +6241,17 @@ void updateBuddyMood() {
   } else if (demo == 8 || (!demo && timerDoneUntil != 0)) {
     timerText("FOCUSED", demo ? 2830 : timerLastS, text, sizeof(text));
     status = 8; mood = MOOD_EXCITED; caption = text;
+  } else if ((demo >= 27 && demo <= 30) || (!demo && off)) {
+    static const struct { char kind; uint8_t status, mood; const char *caption; } SIGNS[] = {
+      {'v', 27, MOOD_VACATION, "ON VACATION"}, {'s', 29, MOOD_SICK, "SICK LEAVE"},
+      {'b', 30, MOOD_PARTY, "BIRTHDAY LEAVE"}, {'l', 28, MOOD_AWAY, "ON LEAVE"}};
+    uint8_t sign = 0;
+    while (sign < 3 && (demo ? SIGNS[sign].status != demo : SIGNS[sign].kind != off->kind)) sign++;   // the last one, any other leave
+    if (demo) snprintf(back, sizeof(back), "BACK MONDAY 4 JAN");
+    else personaBackText((time_t)off->to, prefs, back, sizeof(back));
+    status = SIGNS[sign].status; mood = SIGNS[sign].mood; caption = SIGNS[sign].caption; small = back;
+  } else if (demo == 26 || (!demo && offKnown && workHours && homeDay)) {
+    status = 26; mood = MOOD_HOME; caption = "WORK FROM HOME";
   } else if (demo == 2 || demo == 3 || (!demo && pc.known && pc.locked)) {
     const bool lunch = demo == 2 || (!demo && clockTrusted && now.hour >= settings.work.lunch && now.hour < settings.work.lunch + 2);
     status = lunch ? 2 : 3; mood = lunch ? MOOD_LUNCH : MOOD_AWAY;
@@ -6114,7 +6296,7 @@ void updateBuddyMood() {
   faceSub     = other[0] ? other : nullptr;
   faceStatus  = demo ? 0 : status;
   faceHold    = !demo && (status == 2 || status == 3 || status == 7 || status == 8 || status == 9
-                          || (status >= 11 && status <= 16) || status == 19 || status == 23 || status == 25);
+                          || (status >= 11 && status <= 16) || status == 19 || status == 23 || status >= 25);
   if (status != lastStatus) {
     if ((status == 13 || status == 15 || status == 25) && pageOrder[0] == PAGE_FACE) {   // a shake or a knock turns to the face from any page
       currentPageIdx = 0;
@@ -6381,7 +6563,8 @@ void setup() {
                   settings.buddyName[0] ? "is waking up..." : "starting up...", nullptr);
 
   wifiManager.setHostname(AWM_HOSTNAME);
-  wifiManager.setAPCredentials(AP_SSID, AP_PASS);
+  if (AP_PASS_MADE) apPassMake();
+  wifiManager.setAPCredentials(AP_SSID, apPass);
   wifiManager.setCaptivePortal(true);            // DNS catch-all → auto-popup portal
   wifiManager.setPortalTimeout(PORTAL_TIMEOUT_S);
   wifiManager.setAPClientCheck(true);            // don't close while a phone is joined
@@ -6410,6 +6593,7 @@ void setup() {
   if (LittleFS.begin(true)) chooseSavedWifi();   // before AWM reads /wifi.json
   gifScan(SD.begin(SD_CS, SPI, SD_HZ));
   dayLoad();
+  offLoad();
   wifiManager.begin();   // mounts LittleFS, loads stored credentials
   loadDisplaySettings();
   savedBrightness = brightnessLevel;

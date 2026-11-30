@@ -5,6 +5,7 @@
 // draws the result with the faces it already has.
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 static const size_t PERSONA_CAPTION = 27;   // a caption has room for 26 characters
 
@@ -34,6 +35,11 @@ enum PersonaStatus : uint8_t {
 
 // Monday to Friday unless the weekend setting says otherwise.
 bool personaWorkDay(uint8_t weekend, uint8_t wday);
+
+// "BACK MONDAY 7 DEC" in the local time zone: the day time off that ends at `end`
+// ends on, when that is a work day and it ends before the afternoon (two hours
+// after `lunch`), as a half day does; else the next work day.
+void personaBackText(time_t end, const PersonaPrefs &prefs, char *out, size_t size);
 
 // True on the day "MM-DD" names; a 29 February birthday is kept on the 28th in
 // other years. Anything that is not such a date is never true.

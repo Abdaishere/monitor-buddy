@@ -1,5 +1,7 @@
 #include <unity.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "persona.h"
 
 void setUp() {}
@@ -248,6 +250,37 @@ static void test_captions_fit() {
   TEST_ASSERT_EQUAL_STRING("36 YEARS TOGETHER", caption(PERSONA_ANNIVERSARY, p, at(10, 0)));
 }
 
+// A moment in Dubai's time zone (UTC+4, no daylight saving).
+static time_t dubai(int year, int month, int mday, int hour, int min) {
+  setenv("TZ", "<+04>-4", 1);
+  tzset();
+  struct tm tm = {};
+  tm.tm_year = year - 1900; tm.tm_mon = month - 1; tm.tm_mday = mday; tm.tm_hour = hour; tm.tm_min = min;
+  tm.tm_isdst = -1;
+  return mktime(&tm);
+}
+
+static void test_back_is_the_next_work_day() {
+  char text[PERSONA_CAPTION];
+  personaBackText(dubai(2026, 12, 1, 18, 0), prefs(), text, sizeof(text));   // Tuesday, after work
+  TEST_ASSERT_EQUAL_STRING("BACK WEDNESDAY 2 DEC", text);
+  personaBackText(dubai(2026, 12, 4, 18, 0), prefs(), text, sizeof(text));   // Friday
+  TEST_ASSERT_EQUAL_STRING("BACK MONDAY 7 DEC", text);
+  personaBackText(dubai(2026, 12, 1, 13, 0), prefs(), text, sizeof(text));   // a half day
+  TEST_ASSERT_EQUAL_STRING("BACK TUESDAY 1 DEC", text);
+  personaBackText(dubai(2026, 12, 31, 18, 0), prefs(), text, sizeof(text));  // into the next year
+  TEST_ASSERT_EQUAL_STRING("BACK FRIDAY 1 JAN", text);
+}
+
+// Odoo ends a full day at its own calendar's end, which can come before the Buddy's work end.
+static void test_back_after_a_full_day_whatever_the_work_end() {
+  char text[PERSONA_CAPTION];
+  PersonaPrefs late = prefs();
+  late.workEnd = 20;
+  personaBackText(dubai(2026, 12, 1, 18, 0), late, text, sizeof(text));
+  TEST_ASSERT_EQUAL_STRING("BACK WEDNESDAY 2 DEC", text);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_work_days_follow_the_weekend);
@@ -272,5 +305,7 @@ int main(int, char **) {
   RUN_TEST(test_nothing_personal_without_a_clock);
   RUN_TEST(test_defaults_change_nothing_on_a_work_day);
   RUN_TEST(test_captions_fit);
+  RUN_TEST(test_back_is_the_next_work_day);
+  RUN_TEST(test_back_after_a_full_day_whatever_the_work_end);
   return UNITY_END();
 }

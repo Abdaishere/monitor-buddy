@@ -14,7 +14,8 @@ MOODS = ['normal', 'happy', 'surprised', 'sleepy', 'angry', 'sad', 'excited', 'l
 STATUSES = {1: 'night', 2: 'lunch', 3: 'away', 4: 'log_hours', 5: 'ci_red', 6: 'locked_in', 7: 'focus', 8: 'focused',
             9: 'claude_needs_you', 10: 'claude_done', 11: 'on_air', 12: 'meeting_soon', 13: 'dizzy', 14: 'unimpressed',
             15: 'greeting', 17: 'birthday', 18: 'anniversary', 19: 'stretch', 20: 'water', 21: 'lunch_time',
-            22: 'weekend', 23: 'welcome_back', 24: 'message', 25: 'wave'}
+            22: 'weekend', 23: 'welcome_back', 24: 'message', 25: 'wave', 26: 'work_from_home', 27: 'on_vacation',
+            28: 'on_leave', 29: 'sick_leave', 30: 'birthday_leave'}
 
 
 def sheet(style, shots):

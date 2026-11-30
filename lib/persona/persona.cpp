@@ -68,6 +68,27 @@ bool personaWorkDay(uint8_t weekend, uint8_t wday) {
   }
 }
 
+void personaBackText(time_t end, const PersonaPrefs &prefs, char *out, size_t size) {
+  static const char *const DAYS[] = {"SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"};
+  static const char *const MONTHS[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+  struct tm day;
+  localtime_r(&end, &day);
+  const bool sameDay = personaWorkDay(prefs.weekend, day.tm_wday) && day.tm_hour < prefs.lunch + 2;
+  day.tm_hour = 12;   // noon: a step of a day never crosses two dates
+  for (int step = sameDay ? 0 : 1; step <= 14; step++) {
+    struct tm next = day;
+    next.tm_mday += step;
+    next.tm_isdst = -1;
+    const time_t at = mktime(&next);
+    localtime_r(&at, &next);
+    if (personaWorkDay(prefs.weekend, next.tm_wday)) {
+      snprintf(out, size, "BACK %s %d %s", DAYS[next.tm_wday], next.tm_mday, MONTHS[next.tm_mon]);
+      return;
+    }
+  }
+  snprintf(out, size, "BACK");
+}
+
 bool personaIsBirthday(const char *mmdd, int year, uint8_t month, uint8_t mday) {
   int m, d;
   if (!monthDay(mmdd, m, d)) return false;

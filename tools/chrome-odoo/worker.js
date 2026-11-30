@@ -36,6 +36,19 @@ function meetings(partner, now) {
   return read([...fields, 'videocall_location']).catch(() => read(fields));
 }
 
+const kind = name => /sick/i.test(name) ? 's' : /birthday/i.test(name) ? 'b' : /annual|vacation|holiday/i.test(name) ? 'v' : 'l';
+
+// My approved time off of the next 30 days as [kind, from, to].
+async function timeOff(uid, now) {
+  const [employee] = await call('hr.employee', 'search_read', [[['user_id', '=', uid]]], {fields: ['id'], limit: 1});
+  if (!employee) return [];
+  const domain = [['employee_id', '=', employee.id], ['state', '=', 'validate'], ['date_to', '>=', utc(now)],
+                  ['date_from', '<=', utc(new Date(+now + 30 * 86400000))]];
+  const read = type => call('hr.leave', 'search_read', [domain], {fields: [type, 'date_from', 'date_to'], order: 'date_from asc', limit: 6})
+    .then(leaves => leaves.map(leave => [kind(leave[type]?.[1] || ''), seconds(leave.date_from), seconds(leave.date_to)]));
+  return read('work_entry_type_id').catch(() => read('holiday_status_id'));   // the type's field before Odoo saas~19.3
+}
+
 async function summary() {
   const session = await rpc('/web/session/get_session_info', {});
   if (!session.uid) return {error: 'signed out of www.odoo.com'};
@@ -46,7 +59,7 @@ async function summary() {
   const before = new Date(now - (now.getDay() === 1 ? 3 : now.getDay() === 0 ? 2 : 1) * 86400000);   // the working day before
   const beforeStart = new Date(before.getFullYear(), before.getMonth(), before.getDate());   // its local midnight
   const beforeEnd = new Date(before.getFullYear(), before.getMonth(), before.getDate() + 1);
-  const [h, hb, y, o, r, d, a, tasks, events] = await Promise.all([
+  const [h, hb, y, o, r, d, a, tasks, events, off] = await Promise.all([
     hours(uid, now),
     hours(uid, before),
     call('project.task', 'search_read', [[['user_ids', 'in', [uid]], ['write_date', '>=', utc(beforeStart)],
@@ -57,6 +70,7 @@ async function summary() {
     call('mail.activity', 'search_count', [[['user_id', '=', uid], ['date_deadline', '<=', day(now)]]]),
     call('project.task', 'search_read', [mine], {fields: ['name', 'stage_id'], order: 'write_date desc', limit: 6}),
     meetings(partner, now),
+    timeOff(uid, now).catch(() => undefined),   // left out: the Buddy keeps the list it has
   ]);
   return {
     h, hb, bw: before.getDay(), o, r, d, a,
@@ -64,6 +78,7 @@ async function summary() {
     t: tasks.map(task => [task.id, task.name.slice(0, 64), task.stage_id ? task.stage_id[1].slice(0, 40) : '']),
     m: events.filter(event => event.current_status !== 'declined').slice(0, 3)
              .map(event => [event.name.slice(0, 40), seconds(event.start), seconds(event.stop), event.videocall_location || '']),
+    off,
   };
 }
 
